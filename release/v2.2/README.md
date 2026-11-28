@@ -252,6 +252,11 @@ README.md                             # 本文件
 - 修复 HEX 解析时域图时间坐标问题（感谢 [@czaozhiyuan](https://github.com/czaozhiyuan) 提交 [PR #2](https://github.com/Conductance-lab/SerialWeb/pull/2)）。
 - 新增 GB2312 / GBK 中文收发编码，并处理串口读取与显示切片时的双字节边界。
 
+### v2.1 · 26/10/19
+
+- 优化重新加载时自动连接上次使用的串口设备的逻辑。
+- 更改文本解析规则限定为单行，回车与换行不再参与解析。
+
 ### v2.0 · 26/10/5
 
 - 优化版本详情页的显示效果与信息布局，并修复弹窗的遮挡问题。
