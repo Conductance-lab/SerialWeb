@@ -5661,7 +5661,7 @@
             <button id="system-menu-btn" class="icon-btn" title="System Menu">&#9776;</button>
             <div id="system-menu" class="floating-menu">
               <button id="version-info-btn" class="menu-static-line version-info-btn" type="button">
-                <span id="runtime-mode-label" class="runtime-mode-label">关于 v2.0</span>
+                <span id="runtime-mode-label" class="runtime-mode-label">关于 v2.2</span>
                 <span id="online-mode-chip" class="online-mode-chip">当前在线最新</span>
               </button>
               <div class="menu-theme-line">
@@ -5841,6 +5841,7 @@
                 <option value="ascii">ASCII</option>
                 <option value="latin1">Latin-1</option>
                 <option value="utf-16le">UTF-16LE</option>
+                <option value="gb2312">GB2312 / GBK</option>
               </select>
             </div>
             <div class="field">
@@ -6084,7 +6085,7 @@
     <section class="version-modal" role="dialog" aria-modal="true" aria-labelledby="version-modal-title">
       <div class="version-modal-head">
         <div>
-          <div id="version-modal-title" class="version-modal-title">SerialWeb 在线版本 v2.0</div>
+          <div id="version-modal-title" class="version-modal-title">SerialWeb 在线版本 v2.2</div>
           <div class="version-modal-subtitle">网页串口调试与图形解析工具</div>
         </div>
         <button id="version-modal-close" class="version-modal-close" type="button" aria-label="关闭版本信息">
@@ -6126,7 +6127,7 @@
         <div class="version-info-grid">
           <div class="version-info-cell">
             <strong>当前版本</strong>
-            <span id="version-current-label">在线版本 v2.0</span>
+            <span id="version-current-label">在线版本 v2.2</span>
           </div>
           <div class="version-info-cell">
             <strong>GitHub</strong>
@@ -6143,6 +6144,13 @@
         </div>
         <div class="version-changelog">
           <div class="version-changelog-title">更新日志</div>
+          <div class="version-release">
+            <strong>v2.2 版本 · 26/11/28</strong>
+            <ul>
+              <li>修复 HEX 解析时域图时间坐标问题（感谢 <a href="https://github.com/czaozhiyuan" target="_blank" rel="noreferrer">@czaozhiyuan</a> 提交 <a href="https://github.com/Conductance-lab/SerialWeb/pull/2" target="_blank" rel="noreferrer">PR #2</a>）。</li>
+              <li>新增 GB2312 / GBK 中文收发编码支持，覆盖串口分片边界。</li>
+            </ul>
+          </div>
           <div class="version-release">
             <strong>v2.1 版本 · 26/10/19</strong>
             <ul>
@@ -6240,7 +6248,7 @@
 
   <script>
     (() => {
-      const VERSION = '2.1';
+      const VERSION = '2.2';
       const ONLINE_VERSION_URL = 'https://conductance-lab.xyz/SerialWeb/';
       const VERSION_MODAL_SEEN_KEY = 'serialweb:version-modal-seen';
       const MAX_DERIVED_LOG_LINES = 320;
@@ -7014,7 +7022,62 @@
         if (enc === 'utf8') return 'utf-8';
         if (enc === 'iso-8859-1' || enc === 'iso8859-1') return 'latin1';
         if (enc === 'utf16le' || enc === 'utf-16') return 'utf-16le';
+        if (enc === 'gb2312' || enc === 'gbk' || enc === 'cp936' || enc === 'x-gbk') return 'gbk';
         return enc;
+      }
+
+      let gbkEncodeMap = null;
+
+      function getGbkEncodeMap() {
+        if (gbkEncodeMap) return gbkEncodeMap;
+        const trailBytes = [];
+        for (let byte = 0x40; byte <= 0xfe; byte += 1) {
+          if (byte !== 0x7f) trailBytes.push(byte);
+        }
+        const pairCount = (0xfe - 0x81 + 1) * trailBytes.length;
+        const pairs = new Uint8Array(pairCount * 2);
+        let offset = 0;
+        for (let lead = 0x81; lead <= 0xfe; lead += 1) {
+          trailBytes.forEach((trail) => {
+            pairs[offset] = lead;
+            pairs[offset + 1] = trail;
+            offset += 2;
+          });
+        }
+        const characters = Array.from(new TextDecoder('gbk').decode(pairs));
+        if (characters.length !== pairCount) {
+          throw new Error('浏览器无法建立 GBK 编码映射');
+        }
+        const map = new Map();
+        characters.forEach((character, index) => {
+          if (character === '\uFFFD' || map.has(character)) return;
+          map.set(character, (pairs[index * 2] << 8) | pairs[index * 2 + 1]);
+        });
+        gbkEncodeMap = map;
+        return gbkEncodeMap;
+      }
+
+      function encodeGbkText(text) {
+        const map = getGbkEncodeMap();
+        const bytes = [];
+        for (const character of String(text ?? '')) {
+          const codePoint = character.codePointAt(0) || 0;
+          if (codePoint <= 0x7f) {
+            bytes.push(codePoint);
+            continue;
+          }
+          if (codePoint === 0x20ac) {
+            bytes.push(0x80);
+            continue;
+          }
+          const pair = map.get(character);
+          if (pair === undefined) {
+            bytes.push(0x3f);
+            continue;
+          }
+          bytes.push(pair >> 8, pair & 0xff);
+        }
+        return Uint8Array.from(bytes);
       }
 
       function decodeBytes(bytes, encoding) {
@@ -7036,6 +7099,13 @@
             out += byte <= 0x7f ? String.fromCharCode(byte) : '\uFFFD';
           }
           return out;
+        }
+        if (enc === 'gbk') {
+          try {
+            return new TextDecoder('gbk').decode(source);
+          } catch (error) {
+            return new TextDecoder('utf-8').decode(source);
+          }
         }
         try {
           return new TextDecoder(enc).decode(source);
@@ -7070,6 +7140,7 @@
           }
           return buffer;
         }
+        if (enc === 'gbk') return encodeGbkText(value);
         return new TextEncoder().encode(value);
       }
 
@@ -8357,9 +8428,25 @@
       function getIncompleteRxTailLength(bytes, encoding) {
         const length = bytes?.length || 0;
         if (!length) return 0;
-        const enc = String(encoding || 'utf-8').toLowerCase();
-        if (enc === 'utf-16le' || enc === 'utf-16' || enc === 'utf16le') {
+        const enc = normalizeEncodingLabel(encoding);
+        if (enc === 'utf-16le') {
           return length % 2 === 1 ? 1 : 0;
+        }
+        if (enc === 'gbk') {
+          let index = 0;
+          while (index < length) {
+            const lead = bytes[index];
+            if (lead >= 0x81 && lead <= 0xfe) {
+              if (index === length - 1) return 1;
+              const trail = bytes[index + 1];
+              if (trail >= 0x40 && trail <= 0xfe && trail !== 0x7f) {
+                index += 2;
+                continue;
+              }
+            }
+            index += 1;
+          }
+          return 0;
         }
         if (enc !== 'utf-8' && enc !== 'utf8') return 0;
         let continuations = 0;
@@ -11228,9 +11315,11 @@
 
       function pushDerivedChartValues(runtime, values, timestamp, prefix = 'parsed') {
         const normalizedTimestamp = normalizeTimestampMs(timestamp);
-        const baseTimestamp = prefix === 'parsed'
-          ? (runtime.textBaseTimestamp || normalizedTimestamp)
-          : (runtime.binaryBaseTimestamp || normalizedTimestamp);
+        // Parsed values are produced by both parsers, so select their clock
+        // from the parser mode rather than the shared `parsed` field prefix.
+        const baseTimestamp = runtime.mode === 'binary'
+          ? (runtime.binaryBaseTimestamp || normalizedTimestamp)
+          : (runtime.textBaseTimestamp || normalizedTimestamp);
         const relative = Math.max(0, normalizedTimestamp - baseTimestamp);
         let hasNumeric = false;
         Object.entries(values || {}).forEach(([key, value]) => {
@@ -14468,7 +14557,7 @@
           signalBreak: Boolean(source.signalBreak),
           autoReconnect: typeof source.autoReconnect === 'boolean' ? source.autoReconnect : state.settings.autoReconnect,
           rxDisplayMode: source.rxDisplayMode === 'hex' ? 'hex' : 'text',
-          textEncoding: ['utf-8', 'ascii', 'latin1', 'utf-16le'].includes(source.textEncoding) ? source.textEncoding : state.settings.textEncoding,
+          textEncoding: ['utf-8', 'ascii', 'latin1', 'utf-16le', 'gb2312'].includes(source.textEncoding) ? source.textEncoding : state.settings.textEncoding,
           appendTimestamp: typeof source.appendTimestamp === 'boolean' ? source.appendTimestamp : state.settings.appendTimestamp,
           sendMode: source.sendMode === 'hex' ? 'hex' : 'ascii',
           newlineMode: ['r', 'n', 'rn'].includes(source.newlineMode) ? source.newlineMode : state.settings.newlineMode,
@@ -16419,7 +16508,7 @@
    切勿对分片分别调用 TextDecoder.decode()（会把不完整序列解成 U+FFFD 乱码）。
 3) 解析：文本优先（key=value / CSV，按 key 匹配，别写死列号）；二进制用「帧头+长度+载荷+校验」，
    两端统一字节序与校验算法（SUM8 / XOR / CRC16）。把解析写成纯函数，便于单测。
-4) 编码：默认 UTF-8；浏览器不支持 GBK（要么让下位机发 UTF-8，要么自带码表）。
+4) 编码：默认 UTF-8。Chromium 的 `TextDecoder('gbk')` / `TextDecoder('gb2312')` 可按 GBK 解码，但原生 `TextEncoder` 始终输出 UTF-8；如需双向支持 GBK/GB2312，需提供专用编码器，并在串口分片处保留未完成的双字节字符。否则建议让下位机发 UTF-8。
    注意 TextDecoder('ascii'|'latin1') 实际按 windows-1252 解释，若自写编码器需自写解码器保持一致。
    导出给 Excel 的 CSV/TXT 要写 UTF-8 BOM（'\uFEFF'）。
 5) 发送：writer.write() 要串行化（勿并发）；注意别对已以 \r\n 结尾的输入再追加换行（会多一个空行）；

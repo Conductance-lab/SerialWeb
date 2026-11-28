@@ -32,7 +32,7 @@ SERIALWEB-AGENT-PROMPT — 给 AI 的提示词（请先读完这段，再动手�
    切勿对分片分别调用 TextDecoder.decode()（会把不完整序列解成 U+FFFD 乱码）。
 3) 解析：文本优先（key=value / CSV，按 key 匹配，别写死列号）；二进制用「帧头+长度+载荷+校验」，
    两端统一字节序与校验算法（SUM8 / XOR / CRC16）。把解析写成纯函数，便于单测。
-4) 编码：默认 UTF-8；浏览器不支持 GBK（要么让下位机发 UTF-8，要么自带码表）。
+4) 编码：默认 UTF-8。Chromium 的 `TextDecoder('gbk')` / `TextDecoder('gb2312')` 可按 GBK 解码，但原生 `TextEncoder` 始终输出 UTF-8；如需双向支持 GBK/GB2312，需提供专用编码器，并在串口分片处保留未完成的双字节字符。否则建议让下位机发 UTF-8。
    注意 TextDecoder('ascii'|'latin1') 实际按 windows-1252 解释，若自写编码器需自写解码器保持一致。
    导出给 Excel 的 CSV/TXT 要写 UTF-8 BOM（'\uFEFF'）。
 5) 发送：writer.write() 要串行化（勿并发）；注意别对已以 \r\n 结尾的输入再追加换行（会多一个空行）；
